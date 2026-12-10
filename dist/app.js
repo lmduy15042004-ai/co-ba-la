@@ -45,7 +45,46 @@ function docCard(n){let s=sub(n.sid);return '<button class="card doc" data-a="'+
 function library(){let items=allDocs().filter(n=>(!kind||n.kind===kind)&&(!libSub||n.sid===libSub)&&normalize([n.name,sub(n.sid).name,topic(n.tid),n.tags,n.body?.replace(/<[^>]+>/g,' ')].join(' ')).includes(normalize(query))),max=Math.max(1,Math.ceil(items.length/12));pg=Math.min(pg,max-1);let slice=items.slice(pg*12,pg*12+12);return head('Thư viện học tập','Toàn bộ tài liệu và kiến thức của bạn trong một không gian.',btn(ic('up')+' Tải tài liệu','upload','','primary'))+curriculumPanel()+'<div class="card"><input id="libQuery" type="search" aria-label="Tìm tài liệu" placeholder="Tìm bài soạn, tài liệu, chủ đề…" value="'+esc(query)+'"><div class="filters">'+['','Bài soạn','PDF','Slide','Word','Hình ảnh','Tài liệu tham khảo'].map(k=>btn(k||'Tất cả','kind',k,'chip '+(kind===k?'on':''))).join('')+'</div><div class="filters">'+[['','Tất cả môn'],...pairs(S.subjects)].map(([id,t])=>btn(esc(t),'libSub',id,'chip '+(libSub===id?'on':''))).join('')+'</div></div><div class="spread section"><b>'+items.length+' tài liệu</b><div>'+btn('Lưới','grid','','chip '+(!list?'on':''))+btn('Danh sách','list','','chip '+(list?'on':''))+'</div></div>'+S.subjects.map(s=>{let a=slice.filter(n=>n.sid===s.id);return a.length?section(esc(s.icon)+' '+esc(s.name),'<small>'+items.filter(x=>x.sid===s.id).length+' tài liệu</small>')+'<div class="shelf '+(list?'listview':'')+'">'+a.map(docCard).join('')+'</div>':''}).join('')+(!items.length?empty('Không tìm thấy tài liệu phù hợp.'):'')+'<div class="row section">'+(pg?btn('Trang trước','pagePrev'):'')+'<small>Trang '+(pg+1)+' / '+max+'</small>'+(pg<max-1?btn('Trang sau','pageNext'):'')+'</div>'}
 const readFile=f=>new Promise((ok,no)=>{let r=new FileReader();r.onload=()=>ok(r.result);r.onerror=()=>no(r.error);r.readAsDataURL(f)});
 async function fileObj(f,sid,tid,nid='',category=''){let ext=f.name.split('.').pop().toLowerCase(),k={pdf:'PDF',docx:'Word',pptx:'Slide',jpg:'Hình ảnh',jpeg:'Hình ảnh',png:'Hình ảnh'}[ext];if(!k)throw Error('Định dạng tệp chưa được hỗ trợ.');return {id:uid(),name:f.name,sid,tid,nid,kind:category||k,ext,updated:today(),data:await readFile(f)}}
-function upload(){if(!needSub())return;form('Tải tài liệu',subjectFields(S.subjects[0].id)+select('Phân loại','category',[['','Theo định dạng tệp'],['Tài liệu tham khảo','Tài liệu tham khảo']])+field('Tags','tags')+'<label>Chọn PDF, DOCX, PPTX, PNG hoặc JPG<input required multiple type="file" name="files" accept=".pdf,.docx,.pptx,.png,.jpg,.jpeg"></label>',async(v,f)=>{let arr=await Promise.all([...f.elements.files.files].map(file=>fileObj(file,v.sid,v.tid,'',v.category)));S.files.push(...arr.map(x=>({...x,tags:v.tags})));await saved('Đã lưu tài liệu')})}
+function matchingDestinations(query) {
+  const words=normalize(query).trim().split(/\s+/).filter(Boolean);
+  if(!words.length)return [];
+  const entries=[
+    ...S.subjects.map(s=>({label:s.name,sid:s.id,kind:'Môn học'})),
+    ...S.topics.map(t=>({label:t.name,sid:t.sid,tid:t.id,kind:'Chủ đề'})),
+    ...S.notes.map(n=>({label:n.name,sid:n.sid,tid:n.tid,nid:n.id,kind:'Bài soạn'}))
+  ];
+  return entries.filter(x=>words.every(w=>normalize([x.label,sub(x.sid).name,x.tid?topic(x.tid):''].join(' ')).includes(w)))
+    .sort((a,b)=>Number(normalize(b.label).includes(words.join(' ')))-Number(normalize(a.label).includes(words.join(' '))));
+}
+
+function setupUploadSearch(f) {
+  const input=f.querySelector('#uploadSearch'), results=f.querySelector('#uploadMatches');
+  let matches=[];
+  function syncNotes(selected='') {
+    f.nid.innerHTML=opts([['','Chưa liên kết'],...pairs(S.notes.filter(n=>n.sid===f.sid.value&&(n.tid||'')===f.tid.value))],selected);
+  }
+  syncNotes();
+  input.oninput=()=>{
+    matches=matchingDestinations(input.value);
+    results.innerHTML=!input.value.trim()?'':matches.length?matches.map((entry,i)=>
+      '<button type="button" class="agendaRow" data-destination="'+i+'"><span><b>'+esc(entry.label)+'</b><small>'+
+      esc([entry.kind,entry.kind==='Môn học'?'':sub(entry.sid).name,entry.nid&&entry.tid?topic(entry.tid):''].filter(Boolean).join(' · '))+'</small></span></button>').join(''):
+      '<small>Không tìm thấy môn, chủ đề hoặc bài soạn phù hợp.</small>';
+  };
+  results.onclick=e=>{
+    const button=e.target.closest('[data-destination]');
+    if(!button)return;
+    const entry=matches[Number(button.dataset.destination)];
+    f.sid.value=entry.sid;updateTopics(f);
+    if(entry.tid!==undefined)f.tid.value=entry.tid||'';
+    syncNotes(entry.nid||'');input.value='';results.innerHTML='';f.sid.focus();
+  };
+  f.addEventListener('change',e=>{
+    if(e.target===f.sid){e.stopPropagation();updateTopics(f);syncNotes()}
+    if(e.target===f.tid)syncNotes();
+  });
+}
+function upload(){if(!needSub())return;form('Tải tài liệu','<label>Tìm nơi lưu tài liệu<input type="search" id="uploadSearch" placeholder="Tìm môn học, chủ đề hoặc bài soạn…" autocomplete="off"></label><div id="uploadMatches" aria-live="polite"></div>'+subjectFields(S.subjects[0].id)+select('Bài soạn liên kết','nid',[['','Chưa liên kết'],...pairs(S.notes.filter(n=>n.sid===S.subjects[0].id))],'')+select('Phân loại','category',[['','Theo định dạng tệp'],['Tài liệu tham khảo','Tài liệu tham khảo']])+field('Tags','tags')+'<label>Chọn PDF, DOCX, PPTX, PNG hoặc JPG<input required multiple type="file" name="files" accept=".pdf,.docx,.pptx,.png,.jpg,.jpeg"></label>',async(v,f)=>{let arr=await Promise.all([...f.elements.files.files].map(file=>fileObj(file,v.sid,v.tid,v.nid,v.category)));S.files.push(...arr.map(x=>({...x,tags:v.tags})));await saved('Đã lưu tài liệu')});setupUploadSearch(dlg.querySelector("form"))}
 function fileDetail(id){let f=S.files.find(x=>x.id===id);modal(f.name,'<p>'+esc(sub(f.sid).name)+' · '+esc(topic(f.tid))+'</p>'+(f.ext==='pdf'?'<iframe title="Xem trước PDF" style="width:100%;height:48vh" src="'+esc(f.data)+'"></iframe>':['jpg','jpeg','png'].includes(f.ext)?'<img style="max-width:100%" alt="'+esc(f.name)+'" src="'+esc(f.data)+'">':empty('Tải tệp để mở bằng ứng dụng trên thiết bị.'))+'<div class="row"><a class="btn" download="'+esc(f.name)+'" href="'+esc(f.data)+'">Tải xuống</a>'+btn('Xóa tệp','delFile',id)+'</div>')}
 function subjectForm(id){let s=sub(id);form(id?'Sửa môn học':'Tạo môn học',field('Tên môn','name',id?s.name:'','text',true)+field('Màu nhận diện','color',s.color,'color')+field('Biểu tượng','icon',s.icon,'text',true),async v=>{if(id)Object.assign(s,v);else S.subjects.push({...v,id:uid()});await saved()})}
 function topicForm(sid,id){let t=S.topics.find(t=>t.id===id);form(id?'Sửa chủ đề':'Tạo chủ đề',field('Tên chủ đề','name',t?.name,'text',true),async v=>{if(t)t.name=v.name;else S.topics.push({...v,id:uid(),sid});await saved()})}
